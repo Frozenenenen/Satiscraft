@@ -371,6 +371,29 @@ const arrOut=new THREE.MeshBasicMaterial({map:arrowTex('#f29a2e'),transparent:tr
 const beltTex=arrowTex(0,1);const beltTop=new THREE.MeshBasicMaterial({map:beltTex});
 const PLANE=new THREE.PlaneGeometry(.8,.8),BPLANE=new THREE.PlaneGeometry(.82,1);
 function bx(g,m,w,h,d,x,y,z,geo){const me=new THREE.Mesh(geo||BOX,m);me.scale.set(w,h,d);me.position.set(x,y+h/2,z);g.add(me);return me}
+// ---------- Generierte Modelle (ComfyUI → Trellis 2 → models.bin, komprimiert) ----------
+// Ein Gebäude besteht aus einem festen Körper und optional beweglichen Teilen (eigene Modelle), die eingesetzt werden.
+const GEN={
+ smelter:{body:'smelter',h:2.3,emit:[{at:'top',k:'smoke'}]}};
+const GENGEO={};
+function genGeo(e,data){const n=e.v,q=new Uint8Array(data,e.o,n*3),c=new Uint8Array(data,e.o+n*3,n*3),ix=new Uint16Array(data.slice(e.ixo,e.ixo+e.i*2));
+ const pos=new Float32Array(n*3),col=new Float32Array(n*3);for(let k=0;k<n*3;k++){const ax=k%3;pos[k]=e.mn[ax]+q[k]/255*(e.mx[ax]-e.mn[ax]);col[k]=Math.min(1,c[k]/255*(e.b||1.12))}
+ let g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos,3));g.setAttribute('color',new THREE.BufferAttribute(col,3));g.setIndex(new THREE.BufferAttribute(ix,1));
+ g=g.toNonIndexed();g.computeVertexNormals();g.computeBoundingBox();return g}
+async function loadModels(){try{if(typeof DecompressionStream==='undefined')return;const r=await fetch('models.bin?v='+GAME_VER);if(!r.ok)return;
+ const buf=await new Response(r.body.pipeThrough(new DecompressionStream('deflate'))).arrayBuffer();const dv=new DataView(buf),jl=dv.getUint32(0,true);
+ const idx=JSON.parse(new TextDecoder().decode(new Uint8Array(buf,4,jl))),data=buf.slice(4+jl);for(const k in idx)GENGEO[k]=genGeo(idx[k],data);
+ for(const m of machines)if(GEN[m.type])swapModel(m);if(GEN[ghostType])ghostType=null}catch(e){console.warn('Modelle nicht geladen',e)}}
+function swapModel(m){const{g,a}=model(m.type);g.position.copy(m.g.position);g.rotation.copy(m.g.rotation);scene.remove(m.g);scene.add(g);g.updateMatrixWorld(true);m.g=g;m.a=a;m.warn=null;m.portsV=undefined}
+// Passt ein generiertes Modell in die Grundfläche (w×d) ein, Boden auf y=0; gibt den höchsten Punkt zurück
+function fitGen(mesh,geo,w,d,h,rot){const bb=geo.boundingBox,sx=bb.max.x-bb.min.x,sy=bb.max.y-bb.min.y,sz=bb.max.z-bb.min.z,sw=rot%2?sz:sx,sd=rot%2?sx:sz;
+ const s=Math.min((w-.06)/sw,(d-.06)/sd,h/sy);const piv=new THREE.Group();mesh.position.set(-(bb.min.x+bb.max.x)/2,-bb.min.y,-(bb.min.z+bb.max.z)/2);piv.add(mesh);piv.scale.setScalar(s);piv.rotation.y=-(rot||0)*Math.PI/2;
+ const P=geo.attributes.position;let ti=0;for(let i=1;i<P.count;i++)if(P.getY(i)>P.getY(ti))ti=i;const top=new THREE.Vector3(P.getX(ti)+mesh.position.x,P.getY(ti)+mesh.position.y,P.getZ(ti)+mesh.position.z).multiplyScalar(s).applyAxisAngle(new THREE.Vector3(0,1,0),piv.rotation.y);
+ return{piv,top,s}}
+function genModel(type,g,a,ghost){const G=GEN[type],def=BUILD[type],geo=GENGEO[G.body];const body=new THREE.Mesh(geo,ghost?ghostMat:mergedMat);
+ const f=fitGen(body,geo,def.w,def.d,G.h||def.h,G.rot||0);g.add(f.piv);a.body=f.piv;
+ for(const p of G.parts||[]){const pg=GENGEO[p.m];if(!pg)continue;const pm=new THREE.Mesh(pg,ghost?ghostMat:mergedMat);const pf=fitGen(pm,pg,p.w,p.d,p.h,0);const holder=new THREE.Group();holder.position.set(...p.at);holder.add(pf.piv);g.add(holder);a[p.key]=holder}
+ for(const e of G.emit||[])a.emit.push({p:e.at==='top'?[f.top.x,f.top.y+.1,f.top.z]:e.at,k:e.k})}
 function model(type,ghost){
  const def=BUILD[type],g=new THREE.Group(),C=(c,e)=>ghost?ghostMat:M(c,e),a={emit:[]};
  const GL=c=>ghost?ghostMat:new THREE.MeshLambertMaterial({color:c,emissive:c,emissiveIntensity:.2});
@@ -444,6 +467,7 @@ function model(type,ghost){
  if(type==='tesla'){bx(g,C(0x3b3f44),1.9,.3,1.9,0,0,0);bx(g,C(0x5d6670),.5,1.9,.5,0,.3,0,CYL);for(const yy of[.7,1.2,1.7])bx(g,C(0xd9783a),.9,.12,.9,0,yy,0,CYL);
   for(const[sx,sz]of[[-.7,-.7],[.7,-.7],[-.7,.7],[.7,.7]])bx(g,C(0x8a939c),.14,.6,.14,sx,.3,sz);
   a.glow=bx(g,ghost?ghostMat:new THREE.MeshLambertMaterial({color:0x7fd7ff,emissive:0x7fd7ff,emissiveIntensity:.8}),.6,.6,.6,0,2.3,0);a.muzzle=[0,2.6,0]}
+ if(GEN[type]&&GENGEO[GEN[type].body]){for(const c of[...g.children])g.remove(c);for(const k in a)delete a[k];a.emit=[];genModel(type,g,a,ghost)}
  a.ports=[];const ports=(list,mat)=>{if(!Array.isArray(list))return;for(const[lx,lz,ld]of list){const px=lx+.5-def.w/2,pz=lz+.5-def.d/2;
   // Pfeil schwebt knapp über Bandhöhe, damit er auf angeschlossenen Bändern sichtbar bleibt
   const p=new THREE.Object3D();p.position.set(px,.135,pz);p.rotation.y=-ld*Math.PI/2;const ar=new THREE.Mesh(PLANE,mat);ar.rotation.x=-Math.PI/2;ar.renderOrder=2;p.add(ar);g.add(p);a.ports.push(p);
@@ -1181,6 +1205,7 @@ function frame(now){
   if(a.flag)a.flag.rotation.y=Math.sin(time*2.3+m.x)*.35;
   if(a.glow&&(BUILD[m.type].beacon||BUILD[m.type].fixed)){a.glow.material.emissiveIntensity=.75+Math.sin(time*3+m.z)*.25}
   else if(a.glow){const tgt=m.working?.75+Math.sin(time*9+m.x)*.2+Math.sin(time*23)*.08:.2;a.glow.material.emissiveIntensity+=(tgt-a.glow.material.emissiveIntensity)*Math.min(1,dt*4)}
+  if(a.body)a.body.position.y=on?Math.abs(Math.sin(time*7+m.x))*.03:0;
   if(!on)continue;
   if(a.drill)a.drill.rotation.y+=dt*(m.type==='miner2'?14:8);
   if(a.house)a.house.position.y=1.6+.45+Math.sin(time*47)*.012;
@@ -1418,5 +1443,5 @@ try{$('pname').value=(localStorage.getItem('satiscraft-name')||'').slice(0,16)}c
 let saved=null;try{const raw=localStorage.getItem(KEY);if(raw&&raw.length<2e7)saved=sanitize(JSON.parse(raw))}catch(e){saved=null}
 let loaded=false;if(saved){try{newWorld(saved.seed,saved);loaded=true;$('ptext').textContent='Gespeicherter Spielstand geladen. Klicke auf „Spielen“.'}catch(e){loaded=false}}
 if(!loaded)newWorld(Math.floor(Math.random()*1e6));
-showPause(false);requestAnimationFrame(frame);
+showPause(false);requestAnimationFrame(frame);loadModels();
 }
